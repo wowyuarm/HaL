@@ -135,3 +135,19 @@ replayable across turns.
 
 See `docs/specs/thread-system.md` for thread semantics, session-thread
 relationships, brief worker contract, and BRIEF authoring principles.
+
+### Subagent context injection
+
+Delegated `spawn` tasks run in an isolated tool loop without full session replay,
+so `SubagentManager` injects lightweight, task-matched workspace context at launch:
+
+- **Memory sections (`system/MEMORY.md` → user message):** the task is tokenized
+  (ASCII words and CJK characters, stopwords removed) and scored against `## Heading`
+  sections in `system/MEMORY.md`. Top matching sections are prepended as a
+  token-budgeted `## Relevant Memory` block ahead of `## Task`.
+- **Workspace skills (`capabilities/skills/<name>/SKILL.md` → system prompt):**
+  available skills are scored by token overlap against `name`, `description`, and
+  optional comma-separated `keywords:` frontmatter (plus verbatim skill-name
+  matches). Skills with `always: true` in frontmatter are always injected; matched
+  skills have relative `scripts/<filename>` references rewritten to absolute
+  workspace paths.

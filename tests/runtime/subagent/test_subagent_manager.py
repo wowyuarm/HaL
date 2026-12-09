@@ -474,8 +474,92 @@ Run `scripts/deepwiki.sh` to inspect repository context.
         encoding="utf-8",
     )
 
-    section = mgr._build_skills_section()
+    section = mgr._build_skills_section("inspect repo docs with deepwiki")
 
     assert section is not None
     assert str(script_path) in section
     assert "`scripts/deepwiki.sh`" not in section
+
+
+def test_build_skills_section_returns_none_when_task_matches_no_skill(tmp_path: Path) -> None:
+    provider = MagicMock(spec=LLMProvider)
+    provider.get_default_model.return_value = "test"
+    mgr = SubagentManager(provider=provider, workspace=tmp_path)
+
+    skill_dir = tmp_path / "capabilities" / "skills" / "deepwiki"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text(
+        """---
+name: deepwiki
+description: DeepWiki repository documentation helper
+keywords: wiki, docs
+---
+Query DeepWiki for repository docs.
+""",
+        encoding="utf-8",
+    )
+
+    assert mgr._build_skills_section("fix arithmetic bug in calculator") is None
+    assert "## Skills" not in mgr._build_system_prompt("fix arithmetic bug in calculator")
+
+
+@pytest.mark.asyncio
+async def test_run_injects_relevant_memory_and_matched_skills_only(tmp_path: Path) -> None:
+    memory_file = tmp_path / "system" / "MEMORY.md"
+    memory_file.parent.mkdir(parents=True, exist_ok=True)
+    memory_file.write_text(
+        """# Workspace Memory
+
+## Gateway Port
+Local backend listens on port 8765 with healthcheck at /healthz.
+
+## Baking Notes
+Ferment dough overnight at 4C.
+""",
+        encoding="utf-8",
+    )
+
+    skill_dir = tmp_path / "capabilities" / "skills" / "probe"
+    skill_dir.mkdir(parents=True, exist_ok=True)
+    (skill_dir / "SKILL.md").write_text(
+        """---
+name: probe
+description: Probe HTTP endpoints
+keywords: gateway, healthcheck, endpoint
+---
+Use curl -sf against the target healthcheck endpoint.
+""",
+        encoding="utf-8",
+    )
+
+    provider = MagicMock(spec=LLMProvider)
+    provider.get_default_model.return_value = "test-model"
+    provider.chat = AsyncMock(
+        return_value=LLMResponse(content="ok", tool_calls=[], finish_reason="stop"),
+    )
+    mgr = SubagentManager(provider=provider, workspace=tmp_path)
+
+    matching_task = "verify gateway healthcheck endpoint"
+    await mgr.run(task=matching_task)
+
+    first_call_messages = provider.chat.await_args_list[0].kwargs["messages"]
+    system_msg = first_call_messages[0]["content"]
+    user_msg = first_call_messages[1]["content"]
+
+    assert "## Skills" in system_msg
+    assert "### Skill: probe" in system_msg
+    assert "## Relevant Memory" in user_msg
+    assert "### Gateway Port" in user_msg
+    assert "port 8765" in user_msg
+    assert "Baking Notes" not in user_msg
+    assert "Ferment dough" not in user_msg
+    assert user_msg.endswith(f"\n\n## Task\n{matching_task}")
+
+    # Unrelated task gets neither the probe skill nor unrelated memory sections.
+    provider.chat.reset_mock()
+    unrelated_task = "sort numbers in memory array"
+    await mgr.run(task=unrelated_task)
+
+    second_call_messages = provider.chat.await_args_list[0].kwargs["messages"]
+    assert "## Skills" not in second_call_messages[0]["content"]
+    assert second_call_messages[1]["content"] == unrelated_task

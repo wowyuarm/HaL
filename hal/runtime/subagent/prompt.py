@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import platform
+import re
 from datetime import datetime
 from pathlib import Path
+
+from .context_injection import select_skills
 
 _SUBAGENT_DIRECTIVE = """\
 ## Focused Task
@@ -78,20 +81,23 @@ Current time: {now}""")
     return "\n\n".join(parts)
 
 
-def build_skills_section(workspace: Path) -> str | None:
+def build_skills_section(workspace: Path, task: str = "") -> str | None:
     """Build the skills section for the subagent system prompt."""
     from hal.capabilities.skills.loader import SkillsLoader
 
     loader = SkillsLoader(workspace)
-    parts: list[str] = []
+    selected = select_skills(loader, task)
+    if not selected:
+        return None
 
-    deepwiki_content = loader.load_skill("deepwiki")
-    if deepwiki_content:
-        deepwiki_script = resolve_skill_script(workspace, "deepwiki", "scripts/deepwiki.sh")
-        if deepwiki_script:
-            content = loader._strip_frontmatter(deepwiki_content)
-            content = content.replace("scripts/deepwiki.sh", str(deepwiki_script))
-            parts.append(f"### Skill: DeepWiki\n\n{content}")
+    parts: list[str] = []
+    for item in selected:
+        raw_content = loader.load_skill(item.name)
+        if not raw_content:
+            continue
+        content = loader._strip_frontmatter(raw_content)
+        content = rewrite_skill_script_paths(workspace, item.name, content)
+        parts.append(f"### Skill: {item.name}\n\n{content}")
 
     if not parts:
         return None
@@ -99,11 +105,35 @@ def build_skills_section(workspace: Path) -> str | None:
     return "## Skills\n\n" + "\n\n---\n\n".join(parts)
 
 
+def rewrite_skill_script_paths(workspace: Path, skill_name: str, content: str) -> str:
+    """Replace relative ``scripts/<filename>`` occurrences with absolute existing paths."""
+    from hal.workspace import WorkspaceLayout
+
+    if not content:
+        return content
+
+    layout = WorkspaceLayout(Path(workspace).expanduser())
+    scripts_dir = layout.skills_dir() / skill_name / "scripts"
+    if not scripts_dir.is_dir():
+        return content
+
+    script_files = sorted(
+        (entry for entry in scripts_dir.iterdir() if entry.is_file()),
+        key=lambda path: (len(path.name), path.name),
+        reverse=True,
+    )
+    rewritten = content
+    for script_path in script_files:
+        pattern = rf"(?<!/)\bscripts/{re.escape(script_path.name)}(?![A-Za-z0-9_.-])"
+        rewritten = re.sub(pattern, lambda _, target=str(script_path): target, rewritten)
+    return rewritten
+
+
 def resolve_skill_script(workspace: Path, skill_name: str, relative_path: str) -> Path | None:
     """Resolve absolute path to a skill script from workspace skills."""
     from hal.workspace import WorkspaceLayout
 
-    layout = WorkspaceLayout(workspace)
+    layout = WorkspaceLayout(Path(workspace).expanduser())
     workspace_path = layout.skills_dir() / skill_name / relative_path
     if workspace_path.exists():
         return workspace_path
