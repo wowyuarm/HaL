@@ -145,3 +145,20 @@ def test_parse_list_handles_edge_cases() -> None:
     assert SkillsLoader._parse_list('["gh"]') == ["gh"]
     assert SkillsLoader._parse_list('["a", "b"]') == ["a", "b"]
     assert SkillsLoader._parse_list("not-a-list") == ["not-a-list"]
+
+
+def test_get_skill_keywords_parses_comma_separated_frontmatter(tmp_path: Path) -> None:
+    loader, skills = _make_loader(tmp_path)
+
+    _write_skill(
+        skills,
+        "docs_helper",
+        """---
+name: docs_helper
+description: Documentation search
+keywords: repo, docs, architecture
+---""",
+    )
+
+    assert loader.get_skill_keywords("docs_helper") == ["repo", "docs", "architecture"]
+    assert loader.get_skill_keywords("missing") == []

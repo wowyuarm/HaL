@@ -15,6 +15,7 @@ from hal.domain.ports import LLMProviderPort, SubagentExecutionResult
 from hal.runtime.loop import run_tool_loop
 from hal.runtime.tool_factory import create_tools
 
+from .context_injection import build_task_with_context
 from .hooks import SubagentLoopHooks
 from .prompt import build_skills_section, build_system_prompt, resolve_skill_script
 from .results import (
@@ -191,8 +192,8 @@ class SubagentManager:
     def _build_initial_messages(self, task: str) -> list[dict[str, object]]:
         """Build initial system+user message list for delegated execution."""
         return [
-            {"role": "system", "content": self._build_system_prompt()},
-            {"role": "user", "content": task},
+            {"role": "system", "content": self._build_system_prompt(task)},
+            {"role": "user", "content": build_task_with_context(self.workspace, task)},
         ]
 
     async def _run_subagent_loop(
@@ -278,13 +279,13 @@ class SubagentManager:
             web_fetch_config=self._web_fetch_config,
         )
 
-    def _build_system_prompt(self) -> str:
+    def _build_system_prompt(self, task: str = "") -> str:
         """Build focused subagent system prompt."""
-        return build_system_prompt(self.workspace, self._build_skills_section())
+        return build_system_prompt(self.workspace, self._build_skills_section(task))
 
-    def _build_skills_section(self) -> str | None:
+    def _build_skills_section(self, task: str = "") -> str | None:
         """Build optional skills section for subagent prompt."""
-        return build_skills_section(self.workspace)
+        return build_skills_section(self.workspace, task)
 
     def _resolve_skill_script(self, skill_name: str, relative_path: str) -> Path | None:
         """Resolve a workspace skill script path."""

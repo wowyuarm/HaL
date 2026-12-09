@@ -90,6 +90,11 @@ class SkillsLoader:
                 result.append(s["name"])
         return result
 
+    def get_skill_keywords(self, name: str) -> list[str]:
+        """Parse optional comma-separated ``keywords`` frontmatter for a skill."""
+        meta = self.get_skill_metadata(name) or {}
+        return self._parse_list(meta.get("keywords", ""))
+
     def get_skill_metadata(self, name: str) -> dict | None:
         """Parse YAML frontmatter from a skill's SKILL.md."""
         content = self.load_skill(name)
